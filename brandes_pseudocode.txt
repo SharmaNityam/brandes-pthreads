@@ -1,0 +1,76 @@
+Algorithm: Parallel Brandes Betweenness Centrality
+Input: Graph G = (V, E), Number of Threads P
+Output: Array CB[0..|V|-1] containing betweenness centrality for each vertex
+
+Global Array CB[0..|V|-1] initialized to 0.0
+Global Mutex cb_mutex
+
+Procedure Main(G, P):
+    ChunkSize = ceiling(|V| / P)
+    
+    // Divide vertices evenly among threads
+    For each thread t from 0 to P-1 in parallel:
+        StartVertex = t * ChunkSize
+        EndVertex = min(|V|, (t + 1) * ChunkSize)
+        Spawn Thread(Brandes_Parallel, StartVertex, EndVertex)
+        
+    Wait for all P threads to complete
+    Return CB
+
+Procedure Brandes_Parallel(StartVertex, EndVertex):
+    // 1. Local Accumulator (Prevents lock contention)
+    Array local_CB[0..|V|-1] initialized to 0.0
+
+    // 2. Process assigned portion of source vertices
+    For each source vertex s from StartVertex to EndVertex - 1:
+        
+        // Single-Source Initialization
+        Array d[0..|V|-1] initialized to -1       // Distances
+        Array sigma[0..|V|-1] initialized to 0    // Shortest path counts
+        Array delta[0..|V|-1] initialized to 0.0  // Dependencies
+        Array of Lists Succ[0..|V|-1]             // Successor vertices
+        List of Lists S                           // BFS levels
+        
+        d[s] = 0
+        sigma[s] = 1
+        Append {s} to S[0]
+        phase = 0
+
+        // PHASE 1: FORWARD BREADTH-FIRST SEARCH
+        While S[phase] is not empty:
+            List next_level = empty
+            
+            For each vertex v in S[phase]:
+                For each neighbor w of v in G.adj[v]:
+                    
+                    // First time discovering w
+                    If d[w] == -1:
+                        d[w] = d[v] + 1
+                        Append w to next_level
+                    
+                    // w is on a shortest path from s through v
+                    If d[w] == d[v] + 1:
+                        Append w to Succ[v]
+                        sigma[w] = sigma[w] + sigma[v]
+            
+            Append next_level to S
+            phase = phase + 1
+
+        // PHASE 2: BACKWARD DEPENDENCY ACCUMULATION
+        // Iterate backwards from the deepest BFS level
+        For i from phase - 1 down to 0:
+            For each vertex w in S[i]:
+                For each successor v in Succ[w]:
+                    
+                    // Accumulate dependencies from successors
+                    delta[w] = delta[w] + (sigma[w] / sigma[v]) * (1.0 + delta[v])
+                
+                // Add to betweenness centrality if not the source
+                If w != s:
+                    local_CB[w] = local_CB[w] + delta[w]
+                    
+    // PHASE 3: MERGE LOCAL RESULTS
+    Lock(cb_mutex)
+    For v from 0 to |V| - 1:
+        CB[v] = CB[v] + local_CB[v]
+    Unlock(cb_mutex)
